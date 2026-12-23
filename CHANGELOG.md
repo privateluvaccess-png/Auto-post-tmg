@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.0 - Website Automation
+- New feature, laid out like YouTube Automation: `src/modules/website/`, `src/repositories/website.repository.js`, `src/bot/callbacks/website*.js`, started from `workers/index.js`.
+- WordPress (API / RSS / Atom / sitemap) -> free AI (Gemini, Groq backup) -> Blogger. Modes: automatic, draft only (default), ask first.
+- Migration 003 (tables start with `website_`). New dependencies: cheerio, fast-xml-parser, sanitize-html.
+
 ## 1.0.0 - Complete application
 - Admin dashboard (inline keyboard) with all 15 menu items.
 - Uploads: single, albums, bulk; duplicate detection; automatic numbering; live progress message.
