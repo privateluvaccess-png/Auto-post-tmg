@@ -6,6 +6,16 @@
 const logger = require('../../modules/logging/logger');
 const states = require('../../repositories/adminStates.repository');
 
+/** Optional feature: if it cannot load, the rest of the bot keeps working. */
+function optional(path) {
+  try {
+    return require(path);
+  } catch (err) {
+    logger.error('bot', `${path} failed to load`, { message: err.message });
+    return async (ctx) => { await ctx.reply('⚠️ This feature failed to load. See Error Logs.'); };
+  }
+}
+
 const HANDLERS = {
   menu: require('./menu'),
   up: require('./upload'),
@@ -20,6 +30,7 @@ const HANDLERS = {
   sy: require('./system'),
   lg: require('./logs'),
   yt: require('./youtube'),
+  web: optional('./website'),
 };
 
 function registerCallbacks(bot) {
