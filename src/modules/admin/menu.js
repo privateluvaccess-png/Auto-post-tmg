@@ -15,6 +15,7 @@ function mainMenu() {
       [btn('🔄 Restart Collection', 'po:pick:restart')],
       [btn('📊 Posting Statistics', 'st:menu'), btn('🩺 System Status', 'sy:menu')],
       [btn('🧾 Error Logs', 'lg:menu')],
+      [btn('📺 YouTube Automation', 'yt:menu')],
     ]),
   };
 }
