@@ -13,17 +13,60 @@ const HOURS = [1, 6, 12, 24, 48, 72, 168];
 const PRIVACY = ['private', 'unlisted', 'public'];
 const ICON = { queued: '🕒', uploading: '⬆️', processing: '⚙️', waiting: '✅', failed: '❌' };
 let connecting = false;
+const schedule = require('../../modules/youtube/schedule');
+const stateRouter = require('../../modules/admin/stateRouter');
+
+const PROMPTS = {
+  count: 'How many videos per day? Send a number from 1 to 100 (0 = no schedule, upload immediately).',
+  times: 'What time(s)? Example: <code>18:00</code> or <code>09:00, 14:00, 20:00</code>',
+  cap: 'Send the caption to add to every video (send <code>-</code> to clear).',
+  tags: 'Send your hashtags, e.g. <code>#football #shorts</code> (send <code>-</code> to clear).',
+};
+
+/** Changing the plan must not fire slots that already passed today. */
+async function savePlan(patch) {
+  const s = { ...(await repo.settings()), ...patch };
+  const now = schedule.local();
+  await repo.saveSettings({ ...patch, day: now.day, day_count: Math.max(schedule.doneToday(s, now), schedule.target(s, now)) });
+}
+
+async function typed(ctx, { field }) {
+  const text = (ctx.message.text || '').trim();
+  const again = (msg) => reply(ctx, `⚠️ ${msg}\n${PROMPTS[field]}`);
+  if (!text) return again('Please send text.');
+  if (field === 'count') {
+    const n = Number(text);
+    if (!Number.isInteger(n) || n < 0 || n > 100) return again('Not a valid number.');
+    await savePlan({ per_day: n });
+  } else if (field === 'times') {
+    const times = schedule.parseTimes(text);
+    if (!times) return again('Use 24-hour HH:MM.');
+    await savePlan({ publish_times: times.join(', ') });
+  } else {
+    if (text.length > 2000) return again('Keep it under 2000 characters.');
+    await repo.saveSettings({ [field === 'cap' ? 'custom_caption' : 'hashtags']: text === '-' ? '' : text });
+  }
+  await stateRouter.clearState(ctx);
+  return home(ctx);
+}
+stateRouter.register('yt_input', typed);
 
 async function home(ctx) {
   const s = await repo.settings();
   const account = s.auth_error ? `⚠️ ${s.auth_error}` : s.refresh_token ? `✅ ${s.channel_title}` : 'not connected';
   const text = `<b>📺 YouTube Automation</b>\nStatus: ${s.enabled ? '🟢 enabled' : '⚪️ disabled'}\n` +
     `YouTube channel: ${escapeHtml(account)}\nTelegram source: ${escapeHtml(s.source_title || 'not selected')}\n` +
-    `Visibility: ${s.privacy}\nDelete Telegram post after: ${s.delete_after_hours}h`;
+    `Visibility: ${s.privacy}\nDelete Telegram post after: ${s.delete_after_hours}h\n\n` +
+    `Per day: ${s.per_day || 'no limit'}\nTimes: ${s.publish_times || 'not set'} (${process.env.TIMEZONE || 'UTC'})\n` +
+    `Waiting in queue: ${await repo.queuedCount()}\n` +
+    `Caption: ${escapeHtml((s.custom_caption || 'none').slice(0, 200))}\nHashtags: ${escapeHtml((s.hashtags || 'none').slice(0, 200))}` +
+    (s.per_day && !s.publish_times ? '\n⚠️ Set the times, or nothing will publish.' : '');
   return show(ctx, text, build([
     [btn(s.refresh_token ? '🔁 Change YouTube account' : '🔗 Connect YouTube', 'yt:connect')],
     [btn(s.enabled ? '⏸ Disable' : '▶️ Enable', 'yt:toggle'), btn('📣 Source channel', 'yt:src')],
     [btn('👁 Visibility', 'yt:priv'), btn('⏱ Delete after', 'yt:hours')],
+    [btn('🔢 Videos per day', 'yt:ask:count'), btn('🕒 Publish times', 'yt:ask:times')],
+    [btn('📝 Caption', 'yt:ask:cap'), btn('#️⃣ Hashtags', 'yt:ask:tags')],
     [btn('📋 Upload status', 'yt:jobs')],
     ...(s.refresh_token ? [[btn('🔌 Disconnect', 'yt:disconnect')]] : []),
     [backBtn()],
@@ -59,6 +102,10 @@ module.exports = async function youtube(ctx, action, args) {
 
   if (action === 'connect') return connect(ctx);
   if (action === 'jobs') return jobs(ctx);
+  if (action === 'ask' && PROMPTS[args[0]]) {
+    await stateRouter.setState(ctx, 'yt_input', { field: args[0] });
+    return reply(ctx, PROMPTS[args[0]]);
+  }
   if (action === 'retry') { await repo.retry(Number(args[0])); return jobs(ctx); }
   if (action === 'src') {
     const p = await channelPicker({ title: 'YouTube source channel', make: (n) => `yt:setsrc:${n}`, back: 'yt:menu' });
