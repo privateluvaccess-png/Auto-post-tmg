@@ -7,7 +7,7 @@ All application code is complete (v1.0.0). See CHANGELOG.md. Next: database + Re
 
 ## Structure
 `src/modules/*` each feature (every folder has a README), `src/repositories` all database queries,
-`src/bot` Telegram handlers, `src/workers` background timers, `database/` SQL migrations, `docs/` guides.
+`src/bot` Telegram handlers (`callbacks/youtube.js`, `callbacks/website*.js` = the two automations), `src/modules/youtube` and `src/modules/website` = automations, one folder each, `src/workers` background timers, `database/` SQL migrations, `docs/` guides.
 
 ## Database
 Fresh install: run `database/schema.sql` once. Existing 001 install: run only `database/migrations/002_features.sql`.
