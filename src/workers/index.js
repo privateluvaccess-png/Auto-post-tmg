@@ -6,6 +6,7 @@
 const os = require('os');
 const { getConfig } = require('../config/environment');
 const { LOCK_SECONDS } = require('../config/constants');
+const { startYoutubeWorker } = require('../modules/youtube/worker');
 const logger = require('../modules/logging/logger');
 const alerts = require('../modules/monitoring/alerts');
 const watchdog = require('../modules/monitoring/watchdog');
@@ -44,9 +45,10 @@ async function startWorkers() {
     setInterval(safe('watchdog', () => watchdog.check()), 60 * 1000),
     setInterval(maintenance, 6 * 3600 * 1000),
   ];
+  const stopYoutube = startYoutubeWorker();
   tick();
   logger.info('workers', `Scheduler started (worker ${workerId}, tick ${cfg.schedulerTickSeconds}s)`);
-  return () => timers.forEach(clearInterval);
+  return () => { timers.forEach(clearInterval); stopYoutube(); };
 }
 
 module.exports = { startWorkers };
