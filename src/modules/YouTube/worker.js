@@ -1,0 +1,113 @@
+'use strict';
+/** Background loops: upload (one at a time), verify processing, delete expired posts. */
+const repo = require('../../repositories/youtube.repository');
+const logger = require('../logging/logger');
+const { notifyOwner } = require('../../services/telegram.service');
+const auth = require('./auth');
+const uploader = require('./uploader');
+const mtproto = require('./mtproto');
+const verifier = require('./verifier');
+const dedupe = require('./dedupe');
+const deletion = require('./deletion');
+const { youtubeConfig } = require('./config');
+
+const LOCK_MS = 5 * 60000;
+const DELAYS_MIN = [1, 5, 15, 60, 180]; // then the job is marked failed
+const later = (min) => new Date(Date.now() + min * 60000).toISOString();
+
+/** Decides what a failed upload attempt does next. */
+function retryPlan(err, attempts) {
+  const wait = (min) => ({ status: 'queued', attempts, next_attempt_at: later(min) });
+  if (err.auth) return wait(10);
+  if (/quota|uploadLimit|rateLimit/i.test(err.reason || '')) return wait(360);
+  if (err.permanent || attempts >= DELAYS_MIN.length) return { status: 'failed', attempts: attempts + 1 };
+  return { ...wait(DELAYS_MIN[attempts]), attempts: attempts + 1 };
+}
+
+async function upload(job, s) {
+  const video = await mtproto.openVideo(job.chat_id, job.message_id);
+  let url = job.session_url;
+  let state = { offset: 0 };
+  if (url) {
+    try {
+      state = await uploader.querySession(url, video.size); // finished already? then no second upload
+    } catch (err) {
+      if (err.status !== 404 && err.status !== 410) throw err;
+      url = null;
+    }
+  }
+  if (!url) {
+    url = await uploader.createSession({
+      token: await auth.accessToken(), size: video.size, mimeType: video.mimeType,
+      title: job.title, description: job.description, privacy: s.privacy, madeForKids: youtubeConfig().madeForKids,
+    });
+    await repo.updateJob(job.id, { session_url: url });
+  }
+  return state.videoId || uploader.sendBytes({
+    url, size: video.size, offset: state.offset, source: video.source,
+    onProgress: () => repo.updateJob(job.id, { locked_until: new Date(Date.now() + LOCK_MS).toISOString() }),
+  });
+}
+
+async function uploadNext() {
+  const s = await repo.settings();
+  if (!s.enabled || !s.refresh_token || s.auth_error) return;
+  const job = await repo.claim(LOCK_MS);
+  if (!job) return;
+  try {
+    const videoId = await upload(job, s);
+    await repo.updateJob(job.id, {
+      status: 'processing', video_id: videoId, session_url: null, locked_until: null, last_error: null, next_attempt_at: later(1),
+    });
+  } catch (err) {
+    const plan = retryPlan(err, job.attempts);
+    await repo.updateJob(job.id, { ...plan, locked_until: null, last_error: String(err.message).slice(0, 300) });
+    logger.warn('youtube', 'Upload attempt failed', { id: job.id, message: err.message });
+    if (plan.status === 'failed') await notifyOwner(`❌ YouTube upload failed: ${job.title}\n${err.message}\nThe Telegram post was kept.`);
+  }
+}
+
+async function verify() {
+  for (const job of await repo.due('processing', 'next_attempt_at')) {
+    const v = await verifier.check(job.video_id);
+    if (v.state === 'pending') {
+      await repo.updateJob(job.id, { next_attempt_at: later(2) });
+    } else if (v.state === 'failed') {
+      await repo.updateJob(job.id, { status: 'failed', last_error: v.reason });
+      await notifyOwner(`❌ ${job.title}\n${v.reason}\nThe Telegram post was kept.`);
+    } else {
+      const s = await repo.settings();
+      await dedupe.remember(job.file_key);
+      await repo.updateJob(job.id, { status: 'waiting', delete_at: later(s.delete_after_hours * 60) });
+      await notifyOwner(`✅ On YouTube: ${job.title}\nhttps://youtu.be/${job.video_id}\nTelegram post will be deleted in ${s.delete_after_hours}h.`);
+    }
+  }
+}
+
+/** Runs fn every ms, never overlapping itself. */
+function loop(name, fn, ms) {
+  let busy = false;
+  return setInterval(async () => {
+    if (busy) return;
+    busy = true;
+    try { await fn(); } catch (err) { logger.warn('youtube', `${name} failed`, { message: err.message }); }
+    busy = false;
+  }, ms);
+}
+
+function startYoutubeWorker() {
+  const { missing } = youtubeConfig();
+  if (missing.length) {
+    logger.info('youtube', `YouTube automation off. Missing: ${missing.join(', ')}`);
+    return () => {};
+  }
+  const timers = [
+    loop('upload', uploadNext, 20000),
+    loop('verify', verify, 60000),
+    loop('deletion', deletion.sweep, 60000),
+    loop('cleanup', () => repo.pruneFailed(), 6 * 3600000),
+  ];
+  return () => timers.forEach(clearInterval);
+}
+
+module.exports = { startYoutubeWorker, retryPlan };
