@@ -19,6 +19,7 @@ const HANDLERS = {
   st: require('./stats'),
   sy: require('./system'),
   lg: require('./logs'),
+  yt: require('./youtube'),
 };
 
 function registerCallbacks(bot) {
