@@ -16,6 +16,7 @@ function mainMenu() {
       [btn('📊 Posting Statistics', 'st:menu'), btn('🩺 System Status', 'sy:menu')],
       [btn('🧾 Error Logs', 'lg:menu')],
       [btn('📺 YouTube Automation', 'yt:menu')],
+      [btn('🌐 Website Automation', 'web:menu')],
     ]),
   };
 }
