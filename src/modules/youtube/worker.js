@@ -10,6 +10,7 @@ const verifier = require('./verifier');
 const dedupe = require('./dedupe');
 const deletion = require('./deletion');
 const { youtubeConfig } = require('./config');
+const schedule = require('./schedule');
 
 const LOCK_MS = 5 * 60000;
 const DELAYS_MIN = [1, 5, 15, 60, 180]; // then the job is marked failed
@@ -39,7 +40,7 @@ async function upload(job, s) {
   if (!url) {
     url = await uploader.createSession({
       token: await auth.accessToken(), size: video.size, mimeType: video.mimeType,
-      title: job.title, description: job.description, privacy: s.privacy, madeForKids: youtubeConfig().madeForKids,
+      ...schedule.compose(job, s), privacy: s.privacy, madeForKids: youtubeConfig().madeForKids,
     });
     await repo.updateJob(job.id, { session_url: url });
   }
@@ -52,6 +53,7 @@ async function upload(job, s) {
 async function uploadNext() {
   const s = await repo.settings();
   if (!s.enabled || !s.refresh_token || s.auth_error) return;
+  if (!schedule.isDue(s)) return;
   const job = await repo.claim(LOCK_MS);
   if (!job) return;
   try {
@@ -59,6 +61,9 @@ async function uploadNext() {
     await repo.updateJob(job.id, {
       status: 'processing', video_id: videoId, session_url: null, locked_until: null, last_error: null, next_attempt_at: later(1),
     });
+    const fresh = await repo.settings();
+    const now = schedule.local();
+    await repo.saveSettings({ day: now.day, day_count: schedule.doneToday(fresh, now) + 1 });
   } catch (err) {
     const plan = retryPlan(err, job.attempts);
     await repo.updateJob(job.id, { ...plan, locked_until: null, last_error: String(err.message).slice(0, 300) });
