@@ -45,6 +45,11 @@ async function due(status, column) {
 async function recent() {
   return unwrap(await jobs().select('*').order('id', { ascending: false }).limit(10), 'youtube.recent');
 }
+async function queuedCount() {
+  const res = await jobs().select('id', { count: 'exact', head: true }).in('status', ['queued', 'uploading']);
+  unwrap(res, 'youtube.queuedCount');
+  return res.count || 0;
+}
 /** Manual retry. A video YouTube rejected restarts from zero; an unfinished upload resumes. */
 async function retry(id) {
   const job = unwrap(await jobs().select('*').eq('id', id).eq('status', 'failed').maybeSingle(), 'youtube.retry');
@@ -59,4 +64,4 @@ async function pruneFailed(days = 30) {
   unwrap(await jobs().delete().eq('status', 'failed').lt('created_at', new Date(Date.now() - days * 86400000).toISOString()), 'youtube.prune');
 }
 
-module.exports = { settings, saveSettings, wasUploaded, remember, insertJob, updateJob, removeJob, claim, due, recent, retry, pruneFailed };
+module.exports = { settings, saveSettings, wasUploaded, remember, insertJob, updateJob, removeJob, claim, due, recent, queuedCount, retry, pruneFailed };
