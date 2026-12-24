@@ -24,8 +24,22 @@ function target(s, now) {
 }
 const doneToday = (s, now) => (s.day === now.day ? s.day_count : 0);
 
+/** How long after a publish time its upload may still go out. Missed slots are skipped, never bunched up. */
+const WINDOW_MIN = 120;
+const minutes = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+
+/** Today's count after the next upload's starting point, or null if nothing may upload now. */
+function slot(s, now) {
+  const times = parseTimes(s.publish_times) || [];
+  const i = times.filter((t) => t <= now.time).length - 1;
+  if (i < 0 || minutes(now.time) - minutes(times[i]) >= WINDOW_MIN) return null;
+  const before = i ? target(s, { ...now, time: times[i - 1] }) : 0;
+  const done = Math.max(doneToday(s, now), before);
+  return done < target(s, now) ? done : null;
+}
+
 /** per_day = 0 means no schedule: upload immediately, as before. */
-const isDue = (s, now = local()) => !s.per_day || doneToday(s, now) < target(s, now);
+const isDue = (s, now = local()) => !s.per_day || slot(s, now) !== null;
 
 /** Adds the shared caption and hashtags. A video's own caption stays first. */
 function compose(job, s) {
@@ -34,4 +48,4 @@ function compose(job, s) {
   return { title: job.description || !s.custom_caption ? job.title : toMetadata(s.custom_caption).title, description: meta.description };
 }
 
-module.exports = { local, parseTimes, target, doneToday, isDue, compose };
+module.exports = { local, parseTimes, target, doneToday, slot, isDue, compose };
