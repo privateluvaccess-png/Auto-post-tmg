@@ -9,7 +9,8 @@ const inOneHour = () => new Date(Date.now() + 3600000).toISOString();
 
 async function sweep() {
   const s = await repo.settings();
-  if (!s.enabled) return; // disabling automation also pauses deletions
+  // disabling automation also pauses deletions; 0 hours means auto-delete is off
+  if (!s.enabled || !s.delete_after_hours) return;
   for (const job of await repo.due('waiting', 'delete_at')) {
     try {
       // last safety check: never delete the source if the YouTube copy is gone or unconfirmed
