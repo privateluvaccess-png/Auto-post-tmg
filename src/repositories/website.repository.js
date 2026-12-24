@@ -40,6 +40,22 @@ async function claim(limit) {
   if (!rows.length) return [];
   return run(t('articles').update({ status: 'processing', updated_at: iso() }).in('id', rows.map((r) => r.id)).eq('status', 'queued').select('*'), 'claim');
 }
+/** Turn order: the website that waited longest goes next, with its newest article. */
+function pickNext(queued, turns) {
+  const lastTurn = (id) => { const t = turns.find((x) => x.source_id === id); return t ? Date.parse(t.processed_at) : 0; };
+  const time = (a) => Date.parse(a.source_date || '') || 0;
+  return [...queued].sort((a, b) => lastTurn(a.source_id) - lastTurn(b.source_id) || time(b) - time(a) || b.number - a.number)[0] || null;
+}
+/** Claims one article, or none if the last one was processed less than intervalMinutes ago. */
+async function claimNext(intervalMinutes) {
+  // Newest first, so the first match per website is its latest turn.
+  const turns = await run(t('articles').select('source_id,processed_at').not('processed_at', 'is', null).order('processed_at', { ascending: false }).limit(500), 'turns');
+  if (turns.length && Date.now() - Date.parse(turns[0].processed_at) < intervalMinutes * 60000) return [];
+  const queued = await run(t('articles').select('id,number,source_id,source_date').eq('status', 'queued').lte('next_attempt_at', iso()).order('number', { ascending: false }).limit(1000), 'claimNext');
+  const next = pickNext(queued, turns);
+  if (!next) return [];
+  return run(t('articles').update({ status: 'processing', updated_at: iso() }).eq('id', next.id).eq('status', 'queued').select('*'), 'claimNext');
+}
 const recoverStale = () => run(t('articles').update({ status: 'queued' }).eq('status', 'processing').lt('updated_at', iso(-15 * 60000)), 'recover');
 const requeue = (a, { atMs = 0, countAttempt = true, error = null } = {}) => update(a.id, {
   status: 'queued', attempts: (a.attempts || 0) + (countAttempt ? 1 : 0), next_attempt_at: iso(atMs), last_error: error,
@@ -64,6 +80,6 @@ const usageForDay = (day = today()) => run(t('ai_usage').select('*').eq('day', d
 
 module.exports = {
   getSettings, updateSettings, listSources, addSource, updateSource, removeSource, listCategories, addCategory, removeCategory,
-  findDuplicate, enqueue, update, claim, recoverStale, requeue, countProcessedSince, getByNumber, listPending,
+  findDuplicate, enqueue, update, claim, claimNext, pickNext, recoverStale, requeue, countProcessedSince, getByNumber, listPending,
   getAuth, saveAuth, clearAuth, getProviderStates, setProviderBlock, trackUsage, usageForDay,
 };
