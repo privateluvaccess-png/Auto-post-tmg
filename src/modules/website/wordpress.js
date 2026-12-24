@@ -26,102 +26,207 @@ async function getJson(url) {
   return JSON.parse(r.body);
 }
 
-/** Works out how to read a site. */
+/**
+ * Discover usable article sources without treating a blocked homepage as fatal.
+ */
 async function discoverSource(input) {
   const base = normalizeSiteUrl(input);
   if (!base) throw new Error('That is not a valid website address.');
 
-  // Homepage is only one discovery hint.
-  // A homepage 403 must not stop API, feed or sitemap checks.
-  let found = { title: null, feeds: [] };
-  let homeError = null;
-
-  try {
-    const home = await safeFetch(base, fetchOpts('text/html'));
-    if (home.status === 200) {
-      found = discoverFromHtml(home.body, base);
-    } else {
-      homeError = `Homepage answered HTTP ${home.status}`;
-    }
-  } catch (err) {
-    homeError = err.message;
-  }
-
+  const diagnostics = [];
   const result = {
     siteUrl: base,
-    title: found.title || new URL(base).hostname,
+    title: new URL(base).hostname,
     kind: null,
     apiBase: null,
     feedUrl: null,
     sitemapUrl: null,
-    homeError,
   };
 
-  // Check WordPress REST API even if homepage failed.
-  for (const url of [
-    `${base}/wp-json/wp/v2/posts?per_page=1&_fields=id,date_gmt,link`,
-    `${base}/?rest_route=/wp/v2/posts&per_page=1&_fields=id,date_gmt,link`
-  ]) {
+  // Homepage is optional.
+  try {
+    const home = await safeFetch(base, fetchOpts('text/html'));
+    if (home.status === 200) {
+      const found = discoverFromHtml(home.body, home.url || base);
+      result.title = found.title || result.title;
+      result._htmlFeeds = found.feeds || [];
+    } else {
+      diagnostics.push(`homepage: HTTP ${home.status}`);
+    }
+  } catch (e) {
+    diagnostics.push(`homepage: ${e.message}`);
+  }
+
+  // Find sitemap locations through robots.txt.
+  const sitemapCandidates = new Set([
+    `${base}/wp-sitemap.xml`,
+    `${base}/sitemap_index.xml`,
+    `${base}/sitemap-index.xml`,
+    `${base}/sitemap.xml`,
+    `${base}/sitemap/sitemap.xml`,
+  ]);
+
+  try {
+    const robots = await safeFetch(
+      new URL('/robots.txt', base).toString(),
+      fetchOpts('text/plain')
+    );
+
+    if (robots.status === 200) {
+      for (const line of robots.body.split(/\r?\n/)) {
+        const m = line.match(/^\s*sitemap\s*:\s*(\S+)/i);
+        if (m) {
+          try {
+            sitemapCandidates.add(new URL(m[1], base).toString());
+          } catch {
+            diagnostics.push('robots.txt: invalid sitemap URL');
+          }
+        }
+      }
+    } else {
+      diagnostics.push(`robots.txt: HTTP ${robots.status}`);
+    }
+  } catch (e) {
+    diagnostics.push(`robots.txt: ${e.message}`);
+  }
+
+  // Discover WordPress REST API routes.
+  const apiCandidates = [
+    {
+      probe: `${base}/wp-json/wp/v2/posts?per_page=1&_fields=id`,
+      api: `${base}/wp-json`,
+    },
+    {
+      probe: `${base}/?rest_route=/wp/v2/posts&per_page=1&_fields=id`,
+      api: `${base}/?rest_route=`,
+    },
+  ];
+
+  for (const candidate of apiCandidates) {
     try {
-      const j = await getJson(url);
-      if (Array.isArray(j) && (j.length === 0 || j[0].id)) {
-        result.apiBase = url.includes('rest_route')
-          ? `${base}/?rest_route=`
-          : `${base}/wp-json`;
+      const j = await getJson(candidate.probe);
+
+      if (Array.isArray(j) && (j.length === 0 || (j[0] && j[0].id))) {
+        result.apiBase = candidate.api;
         break;
       }
-    } catch {
-      // Try the next API address.
+
+      diagnostics.push(
+        `WordPress API ${candidate.probe}: unexpected response`
+      );
+    } catch (e) {
+      diagnostics.push(
+        `WordPress API ${candidate.probe}: ${e.message}`
+      );
     }
   }
 
-  // Check RSS and Atom feeds.
-  const feedCandidates = [
-    ...found.feeds,
+  // Discover RSS and Atom feeds.
+  const feedCandidates = new Set([
+    ...(result._htmlFeeds || []),
     `${base}/feed/`,
     `${base}/feed`,
+    `${base}/rss/`,
+    `${base}/rss.xml`,
+    `${base}/atom.xml`,
+    `${base}/feed.xml`,
     `${base}/?feed=rss2`,
-    `${base}/feed/atom/`
-  ];
+    `${base}/feed/atom/`,
+    `${base}/comments/feed/`,
+  ]);
 
-  for (const url of [...new Set(feedCandidates)]) {
+  for (const url of feedCandidates) {
     try {
       const r = await safeFetch(
         url,
-        fetchOpts('application/rss+xml, application/atom+xml, text/xml')
+        fetchOpts(
+          'application/rss+xml, application/atom+xml, application/xml, text/xml'
+        )
       );
 
-      if (r.status === 200 && parseFeed(r.body)) {
-        result.feedUrl = url;
-        break;
+      if (r.status === 200) {
+        try {
+          const feed = parseFeed(r.body);
+
+          if (feed && Array.isArray(feed.items)) {
+            result.feedUrl = r.url || url;
+            break;
+          }
+        } catch {
+          diagnostics.push(`Feed ${url}: not a valid RSS/Atom document`);
+        }
+      } else {
+        diagnostics.push(`Feed ${url}: HTTP ${r.status}`);
       }
-    } catch {
-      // Try the next feed address.
+    } catch (e) {
+      diagnostics.push(`Feed ${url}: ${e.message}`);
     }
   }
 
-  // Check sitemap addresses.
-  for (const url of [
-    `${base}/wp-sitemap.xml`,
-    `${base}/sitemap_index.xml`,
-    `${base}/sitemap.xml`
-  ]) {
+  // Discover standard and nested sitemaps.
+  for (const url of sitemapCandidates) {
     try {
       const r = await safeFetch(
         url,
         fetchOpts('application/xml, text/xml')
       );
 
-      if (r.status === 200 && parseSitemap(r.body)) {
-        result.sitemapUrl = url;
-        break;
+      if (r.status !== 200) {
+        diagnostics.push(`Sitemap ${url}: HTTP ${r.status}`);
+        continue;
       }
-    } catch {
-      // Try the next sitemap address.
+
+      const sm = parseSitemap(r.body);
+
+      if (!sm || !Array.isArray(sm.entries)) continue;
+
+      result.sitemapUrl = r.url || url;
+
+      if (sm.kind === 'index' && sm.entries.length) {
+        const children = sm.entries
+          .filter((e) =>
+            e.loc && /post|news|article|blog|story/i.test(e.loc)
+          )
+          .sort((a, b) =>
+            String(b.lastmod || '').localeCompare(
+              String(a.lastmod || '')
+            )
+          );
+
+        for (const child of children.slice(0, 3)) {
+          try {
+            const cr = await safeFetch(
+              child.loc,
+              fetchOpts('application/xml, text/xml')
+            );
+
+            if (cr.status === 200) {
+              const childMap = parseSitemap(cr.body);
+
+              if (
+                childMap.kind === 'urlset' &&
+                childMap.entries.length
+              ) {
+                result.sitemapUrl = cr.url || child.loc;
+                break;
+              }
+            }
+          } catch (e) {
+            diagnostics.push(
+              `Child sitemap ${child.loc}: ${e.message}`
+            );
+          }
+        }
+      }
+
+      break;
+    } catch (e) {
+      diagnostics.push(`Sitemap ${url}: ${e.message}`);
     }
   }
 
-  // Select the first working source.
+  delete result._htmlFeeds;
+
   result.kind = result.apiBase
     ? 'wp_api'
     : result.feedUrl
@@ -131,12 +236,10 @@ async function discoverSource(input) {
         : null;
 
   if (!result.kind) {
-    const detail = homeError
-      ? ` (homepage check also failed: ${homeError})`
-      : '';
+    const detail = diagnostics.slice(0, 12).join('; ');
 
     throw new Error(
-      `Could not find a WordPress API, RSS/Atom feed or sitemap on that site${detail}.`
+      `No usable WordPress API, RSS/Atom feed or sitemap was found. Checks: ${detail || 'all discovery checks failed'}`
     );
   }
 
@@ -196,7 +299,7 @@ async function fromFeed(source, limit) {
       html: it.content || '',
       dateGmt: it.date,
       featuredImage: null,
-      needsPage: htmlToText(it.content || '').length < 400
+      needsPage: htmlToText(it.content || '').length < 400,
     });
   }
 
@@ -247,7 +350,7 @@ async function fromSitemap(source, limit, sinceIso) {
       html: '',
       dateGmt: e.lastmod,
       featuredImage: null,
-      needsPage: true
+      needsPage: true,
     }));
 }
 
@@ -259,16 +362,13 @@ async function completeItems(items) {
     if (!it.needsPage) {
       out.push({
         ...it,
-        html: cleanArticleHtml(it.html, it.url)
+        html: cleanArticleHtml(it.html, it.url),
       });
       continue;
     }
 
     try {
-      const r = await safeFetch(
-        it.url,
-        fetchOpts('text/html')
-      );
+      const r = await safeFetch(it.url, fetchOpts('text/html'));
 
       if (r.status !== 200) {
         throw new Error(`HTTP ${r.status}`);
@@ -281,13 +381,13 @@ async function completeItems(items) {
         title: it.title || page.title,
         html: page.html,
         featuredImage: it.featuredImage || page.featuredImage,
-        dateGmt: it.dateGmt || page.dateGmt
+        dateGmt: it.dateGmt || page.dateGmt,
       });
     } catch (e) {
       out.push({
         ...it,
         html: cleanArticleHtml(it.html, it.url),
-        failedPage: e.message
+        failedPage: e.message,
       });
     }
   }
@@ -344,5 +444,5 @@ async function fetchNewItems(source, { history = 0 } = {}) {
 module.exports = {
   normalizeSiteUrl,
   discoverSource,
-  fetchNewItems
+  fetchNewItems,
 };
