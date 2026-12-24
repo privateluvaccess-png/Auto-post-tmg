@@ -11,6 +11,7 @@ const dedupe = require('./dedupe');
 const deletion = require('./deletion');
 const { youtubeConfig } = require('./config');
 const schedule = require('./schedule');
+const { age } = require('./age');
 
 const LOCK_MS = 5 * 60000;
 const DELAYS_MIN = [1, 5, 15, 60, 180]; // then the job is marked failed
@@ -53,7 +54,9 @@ async function upload(job, s) {
 async function uploadNext() {
   const s = await repo.settings();
   if (!s.enabled || !s.refresh_token || s.auth_error) return;
-  if (!schedule.isDue(s)) return;
+  const started = schedule.local();
+  if (!schedule.isDue(s, started)) return;
+  const used = s.per_day ? schedule.slot(s, started) : schedule.doneToday(s, started);
   const job = await repo.claim(LOCK_MS);
   if (!job) return;
   try {
@@ -61,9 +64,7 @@ async function uploadNext() {
     await repo.updateJob(job.id, {
       status: 'processing', video_id: videoId, session_url: null, locked_until: null, last_error: null, next_attempt_at: later(1),
     });
-    const fresh = await repo.settings();
-    const now = schedule.local();
-    await repo.saveSettings({ day: now.day, day_count: schedule.doneToday(fresh, now) + 1 });
+    await repo.saveSettings({ day: started.day, day_count: used + 1 });
   } catch (err) {
     const plan = retryPlan(err, job.attempts);
     await repo.updateJob(job.id, { ...plan, locked_until: null, last_error: String(err.message).slice(0, 300) });
@@ -83,8 +84,8 @@ async function verify() {
     } else {
       const s = await repo.settings();
       await dedupe.remember(job.file_key);
-      await repo.updateJob(job.id, { status: 'waiting', delete_at: later(s.delete_after_hours * 60) });
-      await notifyOwner(`✅ On YouTube: ${job.title}\nhttps://youtu.be/${job.video_id}\nTelegram post will be deleted in ${s.delete_after_hours}h.`);
+      await repo.updateJob(job.id, { status: 'waiting', delete_at: s.delete_after_hours ? later(s.delete_after_hours * 60) : null });
+      await notifyOwner(`✅ On YouTube: ${job.title}\nhttps://youtu.be/${job.video_id}\n${s.delete_after_hours ? `Telegram post will be deleted in ${age(s.delete_after_hours)}.` : 'Auto-delete is off; the Telegram post stays.'}`);
     }
   }
 }
