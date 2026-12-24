@@ -18,10 +18,11 @@ const PROMPTS = {
   source: 'Send the address of a WordPress or news site to follow.',
   daily_limit: 'Maximum articles per day? (1-100)',
   check_interval_minutes: 'Check sources every how many minutes? (5-1440)',
+  publish_interval_minutes: 'Post one article every how many minutes? (60 = hourly, 120 = every 2 hours, 0 = as soon as ready)',
   category: 'Send the new category name.',
   default_category: 'Send the default category name.',
 };
-const RANGES = { daily_limit: [1, 100], check_interval_minutes: [5, 1440] };
+const RANGES = { daily_limit: [1, 100], check_interval_minutes: [5, 1440], publish_interval_minutes: [0, 1440] };
 const back = [backBtn('web:menu')];
 const mark = (on) => (on ? '✅' : '⬜');
 
@@ -31,7 +32,7 @@ async function home(ctx) {
   const connected = !!(await repo.getAuth());
   const text = `<b>🌐 Website Automation</b>\n${s.enabled ? '🟢 Enabled' : '🔴 Disabled'}\n` +
     `Blogger: ${connected ? h(s.blogger_blog_name || 'connected, no blog chosen') : 'not connected'}\n` +
-    `Mode: ${s.mode}\nDaily limit: ${s.daily_limit}\nCheck every: ${s.check_interval_minutes} min\nDefault category: ${h(s.default_category)}` +
+    `Mode: ${s.mode}\nDaily limit: ${s.daily_limit}\nCheck every: ${s.check_interval_minutes} min\nPost every: ${s.publish_interval_minutes ? `${s.publish_interval_minutes} min` : 'as soon as ready'}\nDefault category: ${h(s.default_category)}` +
     (missing.length ? `\n\n⚠️ Missing in Render: ${h(missing.join(', '))}` : '');
   return show(ctx, text, build([
     [btn(s.enabled ? '⏸ Disable' : '▶️ Enable', 'web:on'), btn('🌐 Connect Blogger', 'web:conn')],
@@ -39,6 +40,7 @@ async function home(ctx) {
     [btn('🔄 Check now', 'web:check'), btn('📋 Pending Articles', 'web:pend:0')],
     [btn(`📝 Mode: ${s.mode}`, 'web:mode'), btn('⚙️ Options & AI', 'web:opt')],
     [btn('🔢 Daily limit', 'web:ask:daily_limit'), btn('🕒 Interval', 'web:ask:check_interval_minutes')],
+    [btn('⏱ Post every', 'web:ask:publish_interval_minutes')],
     [btn('🗂 Categories', 'web:cats'), btn('🏷 Default category', 'web:ask:default_category')],
     [backBtn('menu:main')],
   ]));
