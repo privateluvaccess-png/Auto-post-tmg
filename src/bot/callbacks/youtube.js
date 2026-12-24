@@ -9,11 +9,12 @@ const { show, reply } = require('../../utilities/ui');
 const { btn, build, chunk, backBtn } = require('../../utilities/keyboard');
 const { escapeHtml } = require('../../utilities/html');
 
-const HOURS = [1, 6, 12, 24, 48, 72, 168];
+const HOURS = [1, 24, 168, 720, 1440, 2160, 0]; // 0 = never delete
 const PRIVACY = ['private', 'unlisted', 'public'];
 const ICON = { queued: '🕒', uploading: '⬆️', processing: '⚙️', waiting: '✅', failed: '❌' };
 let connecting = false;
 const schedule = require('../../modules/youtube/schedule');
+const { age } = require('../../modules/youtube/age');
 const stateRouter = require('../../modules/admin/stateRouter');
 
 const PROMPTS = {
@@ -56,7 +57,7 @@ async function home(ctx) {
   const account = s.auth_error ? `⚠️ ${s.auth_error}` : s.refresh_token ? `✅ ${s.channel_title}` : 'not connected';
   const text = `<b>📺 YouTube Automation</b>\nStatus: ${s.enabled ? '🟢 enabled' : '⚪️ disabled'}\n` +
     `YouTube channel: ${escapeHtml(account)}\nTelegram source: ${escapeHtml(s.source_title || 'not selected')}\n` +
-    `Visibility: ${s.privacy}\nDelete Telegram post after: ${s.delete_after_hours}h\n\n` +
+    `Visibility: ${s.privacy}\nDelete Telegram post after: ${age(s.delete_after_hours)}\n\n` +
     `Per day: ${s.per_day || 'no limit'}\nTimes: ${s.publish_times || 'not set'} (${process.env.TIMEZONE || 'UTC'})\n` +
     `Waiting in queue: ${await repo.queuedCount()}\n` +
     `Caption: ${escapeHtml((s.custom_caption || 'none').slice(0, 200))}\nHashtags: ${escapeHtml((s.hashtags || 'none').slice(0, 200))}` +
@@ -113,7 +114,7 @@ module.exports = async function youtube(ctx, action, args) {
   }
   if (action === 'hours') {
     return show(ctx, '<b>Delete the Telegram post after:</b>',
-      build([...chunk(HOURS.map((h) => btn(`${h}h`, `yt:sethours:${h}`)), 4), [backBtn('yt:menu')]]));
+      build([...chunk(HOURS.map((h) => btn(h ? age(h) : '🚫 Off', `yt:sethours:${h}`)), 3), [backBtn('yt:menu')]]));
   }
 
   const s = await repo.settings();
@@ -122,7 +123,10 @@ module.exports = async function youtube(ctx, action, args) {
     await repo.saveSettings({ enabled: !s.enabled });
   }
   if (action === 'priv') await repo.saveSettings({ privacy: PRIVACY[(PRIVACY.indexOf(s.privacy) + 1) % PRIVACY.length] });
-  if (action === 'sethours' && HOURS.includes(Number(args[0]))) await repo.saveSettings({ delete_after_hours: Number(args[0]) });
+  if (action === 'sethours' && HOURS.includes(Number(args[0]))) {
+    await repo.saveSettings({ delete_after_hours: Number(args[0]) });
+    await repo.rescheduleDeletes(Number(args[0]));
+  }
   if (action === 'setsrc') {
     const c = await channels.getByNumber(Number(args[0]));
     if (c) await repo.saveSettings({ source_chat_id: c.telegram_chat_id, source_title: c.title || c.username || `Channel ${c.number}` });
