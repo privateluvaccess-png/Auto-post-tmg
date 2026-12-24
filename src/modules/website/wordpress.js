@@ -123,7 +123,10 @@ async function discoverSource(input) {
 
   // Discover RSS and Atom feeds.
   const feedCandidates = new Set([
+    // The address itself, in case the owner pasted a feed link.
+    base,
     ...(result._htmlFeeds || []),
+    `${base}/rss/headlines/`,
     `${base}/feed/`,
     `${base}/feed`,
     `${base}/rss/`,
