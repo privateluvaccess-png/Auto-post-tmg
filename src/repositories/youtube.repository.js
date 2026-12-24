@@ -50,6 +50,11 @@ async function queuedCount() {
   unwrap(res, 'youtube.queuedCount');
   return res.count || 0;
 }
+/** Applies a new auto-delete setting to posts already waiting. The countdown restarts from now. */
+async function rescheduleDeletes(hours) {
+  const at = hours ? new Date(Date.now() + hours * 3600000).toISOString() : null;
+  unwrap(await jobs().update({ delete_at: at }).eq('status', 'waiting'), 'youtube.rescheduleDeletes');
+}
 /** Manual retry. A video YouTube rejected restarts from zero; an unfinished upload resumes. */
 async function retry(id) {
   const job = unwrap(await jobs().select('*').eq('id', id).eq('status', 'failed').maybeSingle(), 'youtube.retry');
@@ -64,4 +69,4 @@ async function pruneFailed(days = 30) {
   unwrap(await jobs().delete().eq('status', 'failed').lt('created_at', new Date(Date.now() - days * 86400000).toISOString()), 'youtube.prune');
 }
 
-module.exports = { settings, saveSettings, wasUploaded, remember, insertJob, updateJob, removeJob, claim, due, recent, queuedCount, retry, pruneFailed };
+module.exports = { settings, saveSettings, wasUploaded, remember, insertJob, updateJob, removeJob, claim, due, recent, queuedCount, retry, pruneFailed, rescheduleDeletes };
