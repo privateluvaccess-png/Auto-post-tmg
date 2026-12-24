@@ -40,7 +40,9 @@ function createScheduler(d) {
   async function processQueue() {
     const av = await ai.availability();
     if (!av.available) return 0;
-    const batch = await queue.claim(getConfig().limits.queuePerTick);
+    const every = Number((await db.getSettings()).publish_interval_minutes) || 0;
+    // With an interval set: one article per slot, taking turns between websites.
+    const batch = every > 0 ? await queue.claimNext(every) : await queue.claim(getConfig().limits.queuePerTick);
     for (const article of batch) {
       try { await publisher.process(article); } catch (e) { logger.error('website', 'Article processing crashed', { message: e.message }); }
     }
