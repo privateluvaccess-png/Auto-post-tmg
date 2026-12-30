@@ -49,7 +49,7 @@ async function put(url, range, body, fetchImpl) {
   throw await apiError(res);
 }
 
-const querySession = (url, size, fetchImpl = fetch) => put(url, `bytes */${size}`, undefined, fetchImpl);
+const querySession = (url, size, fetchImpl = fetch) => put(url, `bytes */${size || '*'}`, undefined, fetchImpl);
 
 /** source(offset) is an async iterable of Buffers starting exactly at offset. */
 async function sendBytes({ url, size, offset, source, onProgress = async () => {}, fetchImpl = fetch, chunkSize = CHUNK }) {
