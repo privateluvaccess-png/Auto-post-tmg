@@ -23,6 +23,7 @@ async function open(ctx, no, notice = '') {
   const used = d.usedBy.length ? d.usedBy.map((c) => h(c.title || c.username || `#${c.number}`)).join(', ') : 'none';
   const text = `${notice}<b>📁 ${h(col.name)}</b> (#${col.number})\nImages: <b>${d.total}</b>\nUsed by channels: ${used}`;
   return show(ctx, text, build([
+    [btn('⭐ Paid media', `pm:open:${no}`)],
     [btn('📤 Add images here', `col:upload:${no}`), btn('📄 Browse', `col:imgs:${no}:0`)],
     [btn('✏️ Rename', `col:rename:${no}`), btn('➖ Remove image #', `col:rmimg:${no}`)],
     [btn('🧹 Empty collection', `col:clear:${no}`), btn('🗑 Delete', `col:del:${no}`)],
