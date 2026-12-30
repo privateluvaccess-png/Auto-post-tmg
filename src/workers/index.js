@@ -9,6 +9,7 @@ const { LOCK_SECONDS } = require('../config/constants');
 const { startYoutubeWorker } = require('../modules/youtube/worker');
 const { startWebsiteWorker } = require('../modules/website/worker');
 const logger = require('../modules/logging/logger');
+const { startPaidWorker } = require('../modules/paid/worker');
 const alerts = require('../modules/monitoring/alerts');
 const watchdog = require('../modules/monitoring/watchdog');
 const deletion = require('../modules/publishing/deletion.service');
@@ -48,9 +49,10 @@ async function startWorkers() {
   ];
   const stopYoutube = startYoutubeWorker();
   const stopWebsite = startWebsiteWorker();
+  const stopPaid = startPaidWorker();
   tick();
   logger.info('workers', `Scheduler started (worker ${workerId}, tick ${cfg.schedulerTickSeconds}s)`);
-  return () => { timers.forEach(clearInterval); stopYoutube(); stopWebsite(); };
+  return () => { timers.forEach(clearInterval); stopYoutube(); stopWebsite(); stopPaid(); };
 }
 
 module.exports = { startWorkers };
