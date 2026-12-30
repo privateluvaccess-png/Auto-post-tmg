@@ -37,13 +37,20 @@ async function assign({ collectionId, mode, from = null, to = null, sourceId = n
   return Number(n) || 0;
 }
 
+/** Uses the paid-aware function; falls back to the old one only if migration 004 is not installed yet. */
+async function freeFirst(freeFn, oldFn, args, context) {
+  let res = await db().rpc(freeFn, args);
+  if (res.error && res.error.code === 'PGRST202') res = await db().rpc(oldFn, args);
+  return unwrap(res, context);
+}
+
 async function nextImage(collectionId, afterPosition) {
-  const rows = unwrap(await db().rpc('next_collection_image', { p_collection: collectionId, p_after: afterPosition }), 'cci.nextImage');
+  const rows = await freeFirst('next_free_collection_image', 'next_collection_image', { p_collection: collectionId, p_after: afterPosition }, 'cci.nextImage');
   return rows && rows[0] ? rows[0] : null;
 }
 
 async function randomChannelImage(channelId) {
-  const rows = unwrap(await db().rpc('random_channel_image', { p_channel: channelId }), 'cci.randomChannelImage');
+  const rows = await freeFirst('random_free_channel_image', 'random_channel_image', { p_channel: channelId }, 'cci.randomChannelImage');
   return rows && rows[0] ? rows[0] : null;
 }
 

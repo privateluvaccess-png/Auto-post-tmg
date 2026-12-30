@@ -18,10 +18,10 @@ function findVideo(post) {
 async function handle(post) {
   const video = findVideo(post);
   if (!video || youtubeConfig().missing.length) return;
-  const s = await repo.settings();
-  if (!s.enabled || Number(s.source_chat_id) !== post.chat.id) return;
+  const account = (await repo.list()).find((a) => a.enabled && Number(a.source_chat_id) === post.chat.id);
+  if (!account) return;
   const added = await queueOnce({
-    chat_id: post.chat.id, message_id: post.message_id, file_key: video.file_unique_id, ...toMetadata(post.caption),
+    account_id: account.id, chat_id: post.chat.id, message_id: post.message_id, file_key: video.file_unique_id, ...toMetadata(post.caption),
   });
   logger.info('youtube', added ? 'Video queued' : 'Duplicate video skipped', { messageId: post.message_id });
 }
