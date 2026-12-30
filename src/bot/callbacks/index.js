@@ -31,6 +31,7 @@ const HANDLERS = {
   lg: require('./logs'),
   yt: require('./youtube'),
   web: optional('./website'),
+  pm: optional('./paid'),
 };
 
 function registerCallbacks(bot) {
