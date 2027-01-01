@@ -21,7 +21,6 @@ Fresh install: run `database/schema.sql` once. Existing 001 install: run only `d
 6. Run: `npm install && npm start`. Send `/start` to your bot. Tests: `npm test`.
 
 ## Honest limitations
-- Render's free tier sleeps; 24/7 scheduling needs a paid Background Worker (about $7/month).
 - File IDs only work with the same bot token that received the images. Changing bots means re-uploading.
 - Telegram allows about 20 posts per minute per channel; the bot respects 429 retry-after.
 - Telegram's 24-hour auto-delete is configured in each channel's settings, not by the bot.
